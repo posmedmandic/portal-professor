@@ -143,6 +143,7 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
 .tag-inativo{background:#F1F5F9;color:#64748B;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-left:6px}
 .btn-acao{background:none;border:1px solid #CBD5E1;color:#1B2A4A;font-size:11px;font-weight:600;padding:3px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .btn-inativar{color:#B91C1C;border-color:#FECACA}
+.sel-tipo{font-size:12px;padding:4px 6px;border:1px solid #CBD5E0;border-radius:6px;background:#fff;margin-right:6px}
 .tag-admin{background:#FFF3CD;color:#856404;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-left:6px}
 .tag-unit{background:#E2E8F0;color:#4A5568;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-left:6px}
 .hidden{display:none!important}
@@ -345,6 +346,7 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
           <select id="novo-tipo" title="Tipo de acesso">
             <option value="professor">Professor</option>
             <option value="equipe">Equipe de apoio (colaborador Mandic)</option>
+            <option value="admin">Administrador (cadastra acessos e baixa relatórios)</option>
           </select>
           <input type="text" id="novo-nome" placeholder="Nome completo">
           <input type="email" id="novo-email" placeholder="email@gmail.com (pessoal)">
@@ -1126,10 +1128,14 @@ function renderEmailList(emails) {
   emails = [...emails.filter(e => !e.inativo), ...emails.filter(e => e.inativo)];
   list.innerHTML = emails.map((e,i) => `
     <div class="email-item"${e.inativo?' style="opacity:.55"':''}>
-      <span>${e.tipo==='equipe'?'<span class="tag-equipe">Equipe</span>':(e.codigo?`<span class="tag-cod">Professor ${e.codigo}</span>`:'')}<strong>${e.nome}</strong> — <span style="color:#718096">${e.email}</span>${e.inativo?'<span class="tag-inativo">INATIVO</span>':''}
+      <span>${e.tipo==='professor'?(e.codigo?`<span class="tag-cod">Professor ${e.codigo}</span>`:''):(e.tipo==='equipe'?'<span class="tag-equipe">Equipe</span>':'')}<strong>${e.nome}</strong> — <span style="color:#718096">${e.email}</span>${e.inativo?'<span class="tag-inativo">INATIVO</span>':''}
         ${e.unidade?`<span class="tag-unit">${e.unidade}</span>`:''}
         ${e.admin?'<span class="tag-admin">ADMIN</span>':''}</span>
-      ${e.admin ? '' : `<button class="btn-acao" title="Mudar o tipo de acesso" onclick="mudarTipo('${e.email}','${e.tipo==='equipe'?'professor':'equipe'}')">${e.tipo==='equipe'?'→ Professor':'→ Equipe'}</button>`}
+      <select class="sel-tipo" title="Mudar o tipo de acesso" onchange="mudarTipo('${e.email}', this.value)">
+        <option value="professor"${e.tipo==='professor'?' selected':''}>Professor</option>
+        <option value="equipe"${e.tipo==='equipe'?' selected':''}>Equipe de apoio</option>
+        <option value="admin"${e.tipo==='admin'?' selected':''}>Administrador</option>
+      </select>
       ${e.inativo
         ? `<button class="btn-acao" onclick="reativarEmail('${e.email}')">Reativar</button>`
         : `<button class="btn-acao btn-inativar" onclick="removerEmail('${e.email}')">Inativar</button>`}
@@ -1137,12 +1143,15 @@ function renderEmailList(emails) {
 }
 
 async function mudarTipo(email, tipo) {
-  const txt = tipo === 'equipe'
-    ? 'Mudar para EQUIPE DE APOIO? A pessoa continua acessando o Portal, mas sai da numeração de professores.'
-    : 'Mudar para PROFESSOR? A pessoa recebe o próximo número de professor.';
-  if (!confirm(txt)) return;
-  try { await api('admin/professores', 'POST', { email, tipo, mudarTipo: true }); carregarEmails(); }
+  const txt = tipo === 'admin'
+    ? 'Tornar ADMINISTRADOR? A pessoa vai poder cadastrar e inativar acessos, ver quem é cada professor e baixar os relatórios.'
+    : tipo === 'equipe'
+    ? 'Mudar para EQUIPE DE APOIO? A pessoa continua acessando o Portal, mas sai da numeração de professores (e perde o acesso de administrador, se tiver).'
+    : 'Mudar para PROFESSOR? A pessoa recebe o próximo número de professor (e perde o acesso de administrador, se tiver).';
+  if (!confirm(txt)) { carregarEmails(); return; }
+  try { await api('admin/professores', 'POST', { email, tipo, mudarTipo: true }); }
   catch (e) { alert(e.message); }
+  carregarEmails();
 }
 
 async function adicionarEmail() {
@@ -1152,6 +1161,7 @@ async function adicionarEmail() {
   const senha   = document.getElementById('novo-senha-padrao').value.trim();
   const unidade = document.getElementById('novo-unidade').value;
   if (!email || !nome || !senha) { alert('Preencha nome, e-mail e senha inicial.'); return; }
+  if (tipo === 'admin' && !confirm('Cadastrar ' + nome + ' como ADMINISTRADOR? A pessoa vai poder cadastrar e inativar acessos, ver quem é cada professor e baixar os relatórios.')) return;
   try {
     await api('admin/professores', 'POST', { email, nome, unidade, senha, tipo });
     document.getElementById('novo-email').value='';
@@ -1198,7 +1208,7 @@ async function exportarExcel(periodo) {
   try {
     (await api('admin/professores')).forEach(p => {
       if (!p.nome) return;
-      if (p.tipo === 'equipe') codigoProf[normalizar(p.nome)] = 'Equipe de apoio';
+      if (p.tipo !== 'professor') codigoProf[normalizar(p.nome)] = 'Equipe de apoio';
       else if (p.codigo) codigoProf[normalizar(p.nome)] = 'Professor ' + p.codigo;
     });
   } catch (e) { alert('Não foi possível carregar a lista de professores: ' + e.message); return; }
