@@ -138,6 +138,7 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
 .btn-excel:hover{background:#A07A3A}
 .email-item{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:#F8FAFC;border-radius:8px;font-size:14px;margin-bottom:8px}
 .btn-remove{background:none;border:none;color:var(--error);cursor:pointer;font-size:18px;line-height:1}
+.tag-equipe{background:#E5F4E4;color:#166534;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-right:8px}
 .tag-cod{background:#E8ECF2;color:#1B2A4A;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-right:8px}
 .tag-inativo{background:#F1F5F9;color:#64748B;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-left:6px}
 .btn-acao{background:none;border:1px solid #CBD5E1;color:#1B2A4A;font-size:11px;font-weight:600;padding:3px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
@@ -341,7 +342,11 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
       <div class="admin-section">
         <div class="admin-section-title">E-mails autorizados</div>
         <div class="email-add-row">
-          <input type="text" id="novo-nome" placeholder="Nome do professor">
+          <select id="novo-tipo" title="Tipo de acesso">
+            <option value="professor">Professor</option>
+            <option value="equipe">Equipe de apoio (colaborador Mandic)</option>
+          </select>
+          <input type="text" id="novo-nome" placeholder="Nome completo">
           <input type="email" id="novo-email" placeholder="email@gmail.com (pessoal)">
           <input type="text" id="novo-senha-padrao" placeholder="Senha inicial (ex: Mandic@2026)">
           <select id="novo-unidade">
@@ -353,7 +358,7 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
           </select>
           <button class="btn-add" onclick="adicionarEmail()">+ Adicionar</button>
         </div>
-        <p style="font-size:12px;color:var(--text-light);margin-bottom:12px">💡 O professor usará a senha inicial no primeiro acesso e será obrigado a criar uma senha própria.</p>
+        <p style="font-size:12px;color:var(--text-light);margin-bottom:12px">💡 No primeiro acesso, a pessoa usa a senha inicial e cria uma senha própria. Só <strong>professores</strong> recebem número (Professor 1, 2…); a <strong>equipe de apoio</strong> e os administradores não entram na numeração.</p>
         <div id="email-list"></div>
       </div>
     </div>
@@ -1121,23 +1126,34 @@ function renderEmailList(emails) {
   emails = [...emails.filter(e => !e.inativo), ...emails.filter(e => e.inativo)];
   list.innerHTML = emails.map((e,i) => `
     <div class="email-item"${e.inativo?' style="opacity:.55"':''}>
-      <span>${e.codigo?`<span class="tag-cod">Professor ${e.codigo}</span>`:''}<strong>${e.nome}</strong> — <span style="color:#718096">${e.email}</span>${e.inativo?'<span class="tag-inativo">INATIVO</span>':''}
+      <span>${e.tipo==='equipe'?'<span class="tag-equipe">Equipe</span>':(e.codigo?`<span class="tag-cod">Professor ${e.codigo}</span>`:'')}<strong>${e.nome}</strong> — <span style="color:#718096">${e.email}</span>${e.inativo?'<span class="tag-inativo">INATIVO</span>':''}
         ${e.unidade?`<span class="tag-unit">${e.unidade}</span>`:''}
         ${e.admin?'<span class="tag-admin">ADMIN</span>':''}</span>
+      ${e.admin ? '' : `<button class="btn-acao" title="Mudar o tipo de acesso" onclick="mudarTipo('${e.email}','${e.tipo==='equipe'?'professor':'equipe'}')">${e.tipo==='equipe'?'→ Professor':'→ Equipe'}</button>`}
       ${e.inativo
         ? `<button class="btn-acao" onclick="reativarEmail('${e.email}')">Reativar</button>`
         : `<button class="btn-acao btn-inativar" onclick="removerEmail('${e.email}')">Inativar</button>`}
     </div>`).join('');
 }
 
+async function mudarTipo(email, tipo) {
+  const txt = tipo === 'equipe'
+    ? 'Mudar para EQUIPE DE APOIO? A pessoa continua acessando o Portal, mas sai da numeração de professores.'
+    : 'Mudar para PROFESSOR? A pessoa recebe o próximo número de professor.';
+  if (!confirm(txt)) return;
+  try { await api('admin/professores', 'POST', { email, tipo, mudarTipo: true }); carregarEmails(); }
+  catch (e) { alert(e.message); }
+}
+
 async function adicionarEmail() {
+  const tipo    = document.getElementById('novo-tipo').value;
   const email   = document.getElementById('novo-email').value.trim().toLowerCase();
   const nome    = document.getElementById('novo-nome').value.trim();
   const senha   = document.getElementById('novo-senha-padrao').value.trim();
   const unidade = document.getElementById('novo-unidade').value;
   if (!email || !nome || !senha) { alert('Preencha nome, e-mail e senha inicial.'); return; }
   try {
-    await api('admin/professores', 'POST', { email, nome, unidade, senha });
+    await api('admin/professores', 'POST', { email, nome, unidade, senha, tipo });
     document.getElementById('novo-email').value='';
     document.getElementById('novo-nome').value='';
     document.getElementById('novo-senha-padrao').value='';
@@ -1180,7 +1196,11 @@ async function exportarExcel(periodo) {
   const label_periodo = periodo==='semana'?'semana':periodo==='mes'?'mes':'hoje';
   let codigoProf = {};
   try {
-    (await api('admin/professores')).forEach(p => { if (p.nome && p.codigo) codigoProf[normalizar(p.nome)] = 'Professor ' + p.codigo; });
+    (await api('admin/professores')).forEach(p => {
+      if (!p.nome) return;
+      if (p.tipo === 'equipe') codigoProf[normalizar(p.nome)] = 'Equipe de apoio';
+      else if (p.codigo) codigoProf[normalizar(p.nome)] = 'Professor ' + p.codigo;
+    });
   } catch (e) { alert('Não foi possível carregar a lista de professores: ' + e.message); return; }
   const anonimo = nome => nome ? (codigoProf[normalizar(nome)] || 'Professor não identificado') : '';
   let linhas = [['Unidade','Data/Hora','Turma','Módulo','Professor','Horário','Paciente','Encaixe','Avaliação','Motivo','Indicação de Módulo','Contraindicação de Módulo','Obs 1','Obs 2','Obs 3']];
