@@ -624,9 +624,12 @@ function selecionarUnidade(u) {
 }
 
 // ── Especialidades ──
+// Só estes cursos avaliam perfil no Portal. A lista de indicação ("Consulta com…") continua com todas as especialidades.
+const ESPECIALIDADES_PORTAL = ['dermato', 'oftalmo', 'endocrino', 'dermato_cirurgica'];
 function renderEspecialidades() {
   const u = state.unidade;
   const itens = Object.entries(DADOS)
+    .filter(([id]) => ESPECIALIDADES_PORTAL.includes(id))
     .filter(([,d]) => d.turmas[u] && d.turmas[u].length > 0)
     .map(([id,d]) => `
       <div class="specialty-card" onclick="selecionarEspecialidade('${id}')">
@@ -673,12 +676,7 @@ async function selecionarTurma(el) {
   document.getElementById('submit-btn').onclick = () => enviarFormulario(false);
 
   let pacientes = await carregarPacientes(turma, hoje);
-  if (!pacientes || !pacientes.length) {
-    pacientes = [
-      {nome:'Maria Silva Santos',data:hoje},{nome:'João Carlos Oliveira',data:hoje},
-      {nome:'Ana Paula Rodrigues',data:hoje},{nome:'Pedro Henrique Costa',data:hoje},
-    ];
-  }
+  if (!pacientes || !pacientes.length) pacientes = [];   // sem agenda carregada: o aviso aparece na lista
 
   const resp = await verificarResposta(turma, hoje);
   if (resp && resp.avaliacoes) {
@@ -724,7 +722,7 @@ async function selecionarTurma(el) {
   if (pendencia) {
     try {
       const p = JSON.parse(pendencia);
-      if (p.turma === turma && p.data === hoje && p.professor?.email === state.user.email) {
+      if (p.turma === turma && (p.unidade || state.unidade) === state.unidade && p.data === hoje && p.professor?.email === state.user.email) {
         if (confirm('Você tem uma avaliação pendente desta turma. Deseja recuperar?')) {
           Object.entries(p.avaliacoes||{}).forEach(([k,v]) => { state.respostas[k] = v; });
           const obsEl = document.getElementById('obs-geral');
@@ -738,11 +736,18 @@ async function selecionarTurma(el) {
   showView('form-view');
 }
 
+// Turma identificada por nome + unidade: "Dermatologia T4" de SP e de Campinas são turmas diferentes.
+const chaveTurma = (turma, unidade) => normalizar(turma) + '__' + normalizar(unidade || '');
+
 async function carregarPacientes(turma, data) {
+  state.modulo = null;
+  document.getElementById('form-modulo-nome').textContent = '';
   try {
     const d = await ghGet('data/patients/'+data+'.json');
     if (!d) return null;
-    const entrada = d.content[normalizar(turma)];
+    // Arquivo novo (chaves "turma__unidade") → só a da unidade escolhida; arquivo antigo → só pelo nome da turma
+    const formatoNovo = Object.keys(d.content).some(k => k.includes('__'));
+    const entrada = formatoNovo ? d.content[chaveTurma(turma, state.unidade)] : d.content[normalizar(turma)];
     if (!entrada) return null;
     // suporta formato novo { modulo, pacientes[] } e formato antigo (array)
     if (Array.isArray(entrada)) return entrada;
@@ -754,7 +759,7 @@ async function carregarPacientes(turma, data) {
 
 async function verificarResposta(turma, data) {
   try {
-    const d = await ghGet('data/responses/'+data+'/'+normalizar(turma)+'.json');
+    const d = await ghGet('data/responses/'+data+'/'+chaveTurma(turma, state.unidade)+'.json');
     return d ? d.content : null;
   } catch(e) { return null; }
 }
@@ -802,6 +807,12 @@ function listasDe(espId) {
 const marcado = (lista, m) => (lista || '').split('; ').includes(m) ? 'checked' : '';
 
 function renderPacientes() {
+  if (!state.pacientes.length) {
+    document.getElementById('patient-list').innerHTML = '<div style="background:#fff8e6;border:1px solid #f1d98c;border-radius:10px;padding:14px 16px;font-size:14px;color:#92400e">'
+      + 'Nenhum paciente agendado foi encontrado para esta turma hoje. Confira se escolheu a <strong>unidade</strong> e a <strong>turma</strong> certas. '
+      + 'Se atendeu pacientes, inclua cada um em <strong>Pacientes adicionais</strong>, logo abaixo, e avise a coordenação.</div>';
+    return;
+  }
   const exemploModulo = EXEMPLOS_MODULOS[state.especialidade?.id] || 'Ex: nome do módulo indicado...';
   document.getElementById('patient-list').innerHTML = state.pacientes.map((p,i) => {
     const resp      = state.respostas[p.nome];
@@ -985,7 +996,7 @@ async function enviarFormulario(isRetry) {
   btn.textContent = 'Enviando...'; btn.disabled = true;
 
   const hoje = dataHoje();
-  const chave = normalizar(state.turma);
+  const chave = chaveTurma(state.turma, state.unidade);
   const { motivos, indicacoes, contraindicacoes, obsGeral, avaliacoesFiltradas, pacientes_hora } = coletarSubmissao();
   let tentativas = 0;
 
