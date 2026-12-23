@@ -154,6 +154,13 @@ fieldset:disabled{opacity:.65}
 .btn-add{padding:10px 18px;background:var(--success);color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}
 .btn-excel{padding:10px 20px;background:var(--gold);color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:8px}
 .btn-excel:hover{background:#A07A3A}
+.btn-excel:disabled{opacity:.6;cursor:wait}
+@media(max-width:600px){.email-item{flex-wrap:wrap;gap:8px}}
+a.btn-excel{text-decoration:none;width:fit-content;background:var(--navy)}
+.exp-linha{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;font-size:14px}
+.exp-linha select,.exp-linha input{padding:9px 12px;border:1px solid #CBD5E1;border-radius:8px;font-size:14px;background:#fff}
+.exp-base{border-top:1px solid #E2E8F0;margin-top:10px;padding-top:16px}
+.exp-base p{font-size:13px;color:#56657A;margin-top:8px;line-height:1.4}
 .email-item{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:#F8FAFC;border-radius:8px;font-size:14px;margin-bottom:8px}
 .btn-remove{background:none;border:none;color:var(--error);cursor:pointer;font-size:18px;line-height:1}
 .tag-equipe{background:#E5F4E4;color:#166534;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;margin-right:8px}
@@ -353,11 +360,24 @@ fieldset:disabled{opacity:.65}
       </div>
       <div class="admin-section">
         <div class="admin-section-title">📥 Exportar respostas</div>
-        <p style="font-size:13px;color:var(--text-light);margin-bottom:16px">Baixa um arquivo Excel com as avaliações enviadas pelos professores.</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <button class="btn-excel" onclick="exportarExcel('dia')">📊 Hoje</button>
-          <button class="btn-excel" onclick="exportarExcel('semana')">📊 Esta semana</button>
-          <button class="btn-excel" onclick="exportarExcel('mes')">📊 Este mês</button>
+        <div class="exp-linha">
+          <label for="exp-periodo">Período</label>
+          <select id="exp-periodo" onchange="mudarPeriodo()">
+            <option value="dia">Hoje</option>
+            <option value="semana">Últimos 7 dias</option>
+            <option value="mes">Este mês</option>
+            <option value="outro">Outro mês...</option>
+          </select>
+          <input type="month" id="exp-mes" class="hidden" min="2026-01" aria-label="Mês">
+        </div>
+        <div class="exp-linha">
+          <button class="btn-excel btn-exportar" onclick="exportarExcel('todas')">📊 Todas as avaliações</button>
+          <button class="btn-excel btn-exportar" onclick="exportarExcel('indica')">📊 Só indicações e contraindicações</button>
+        </div>
+        <div id="exp-aviso" role="status" style="font-size:13px;min-height:20px"></div>
+        <div class="exp-base">
+          <a class="btn-excel" id="exp-base" target="_blank" rel="noopener">📁 Base de indicações e contraindicações</a>
+          <p>Abre a planilha com <strong>telefone</strong> no SharePoint (login da Mandic). Traz todas as datas e é atualizada à noite.</p>
         </div>
       </div>
       <div class="admin-section">
@@ -388,6 +408,7 @@ fieldset:disabled{opacity:.65}
 </div><script>
 const CONFIG = {
   worker_url:     'https://portal-posmedica.larissa-carreiro.workers.dev',
+  base_indicacoes: 'https://slmandicedu.sharepoint.com/sites/PsMed-Documentos/_layouts/15/Doc.aspx?sourcedoc=%7BB492EE1C-73B5-4F62-9912-51899F3686EB%7D&file=Base_Indicacoes_Contraindicacoes.xlsx&action=default&mobileredirect=true',
 };
 
 // Turmas — carregadas dinamicamente do GitHub, fallback fixo se offline
@@ -1328,99 +1349,124 @@ async function reativarEmail(email) {
 }
 
 // ── Exportar Excel ──
-function datasParaPeriodo(periodo) {
+function datasParaPeriodo(periodo, mes) {
+  const iso = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   const hoje = new Date();
-  const datas = [];
-  if (periodo === 'dia') {
-    datas.push(dataHoje());
-  } else if (periodo === 'semana') {
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(hoje); d.setDate(hoje.getDate() - i);
-      datas.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));
-    }
-  } else if (periodo === 'mes') {
-    for (let i = 29; i >= 0; i--) {
-      const d = new Date(hoje); d.setDate(hoje.getDate() - i);
-      datas.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));
-    }
-  }
-  return datas;
+  if (periodo === 'dia') return [iso(hoje)];
+  if (periodo === 'semana') return Array.from({ length: 7 }, (_, i) => iso(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 6 + i)));
+  const [ano, m] = periodo === 'outro' ? mes.split('-').map(Number) : [hoje.getFullYear(), hoje.getMonth() + 1];
+  return Array.from({ length: new Date(ano, m, 0).getDate() }, (_, i) => iso(new Date(ano, m - 1, i + 1))).filter(d => d <= iso(hoje));
+}
+function mudarPeriodo() { document.getElementById('exp-mes').classList.toggle('hidden', document.getElementById('exp-periodo').value !== 'outro'); }
+
+// Lê todas as avaliações do período. Se um dia falhar, para tudo: planilha incompleta sem aviso é pior que nenhuma.
+async function lerAvaliacoes(datas) {
+  const dias = {};
+  const lerDia = async data => {
+    const r = await pedirArquivo('data/responses/' + data);
+    if (r.status === 404) return;
+    if (r.status === 401) throw new Error('Seu acesso expirou. Saia e entre de novo.');
+    if (!r.ok) throw new Error('não consegui ler o dia ' + formatarData(data) + '. Tente de novo.');
+    dias[data] = await Promise.all((Array.isArray(r.d) ? r.d : []).filter(a => a.name.endsWith('.json')).map(async a => {
+      const d = await lerArquivo('data/responses/' + data + '/' + a.name);
+      if (!d) throw new Error('não consegui ler o dia ' + formatarData(data) + '. Tente de novo.');
+      return d.content;
+    }));
+  };
+  for (let i = 0; i < datas.length; i += 5) await Promise.all(datas.slice(i, i + 5).map(lerDia));
+  return datas.flatMap(data => (dias[data] || []).map(resp => ({ data, resp })));
 }
 
-async function exportarExcel(periodo) {
-  const datas = datasParaPeriodo(periodo || 'dia');
-  const label_periodo = periodo==='semana'?'semana':periodo==='mes'?'mes':'hoje';
-  let codigoProf = {};
-  try {
-    (await api('admin/professores')).forEach(p => {
-      if (!p.nome) return;
-      if (p.tipo !== 'professor') codigoProf[normalizar(p.nome)] = 'Equipe de apoio';
-      else if (p.codigo) codigoProf[normalizar(p.nome)] = 'Professor ' + p.codigo;
+const COLUNAS_TODAS = [['Data',11],['Enviado em',16],['Unidade',9],['Turma',24],['Módulo do dia',34],['Professor',16],['Horário',9],['Paciente',32],['Encaixe',9],['Avaliação',17],['Motivo',36],['Indicações',48],['Contraindicações',48],['Obs 1',36],['Obs 2',36],['Obs 3',36]];
+const COLUNAS_INDICA = [['Data',11],['Horário',9],['Paciente',34],['Unidade',9],['Turma',24],['Módulo do dia',34],['Avaliação',17],['Tipo',17],['Módulo indicado ou contraindicado',52]];
+
+function linhasTodas(lidos, nomeProf) {
+  return lidos.flatMap(({ data, resp }) => {
+    const subs = resp.submissoes || [], obs = i => subs[i]?.observacao || (i === 0 ? resp.observacao || '' : '');
+    const quando = p => resp.salvos_em?.[p] || (subs.find(s => (s.pacientes || []).includes(p)) || subs[0])?.timestamp || resp.timestamp;
+    return Object.entries(resp.avaliacoes || {}).map(([p, av]) => {
+      const q = quando(p);
+      return [{ data }, q ? new Date(q).toLocaleString('sv-SE', { timeZone:'America/Sao_Paulo' }).substring(0,16) : '', resp.unidade, resp.turma, resp.modulo,
+        nomeProf(resp.pacientes_prof?.[p] || resp.professor?.nome), resp.pacientes_hora?.[p], p, (resp.outros || []).includes(p) ? 'Sim' : 'Não', LABEL_RESP[av] || '—',
+        av === 'nao' ? resp.motivos?.[p] : '', resp.indicacoes?.[p], resp.contraindicacoes?.[p], obs(0), obs(1), obs(2)];
     });
-  } catch (e) { alert('Não foi possível carregar a lista de professores: ' + e.message); return; }
-  const anonimo = nome => nome ? (codigoProf[normalizar(nome)] || 'Professor não identificado') : '';
-  let linhas = [['Unidade','Data/Hora','Turma','Módulo','Professor','Horário','Paciente','Encaixe','Avaliação','Motivo','Indicação de Módulo','Contraindicação de Módulo','Obs 1','Obs 2','Obs 3']];
+  });
+}
+// Uma linha para cada indicação e cada contraindicação
+function linhasIndica(lidos) {
+  const l = lidos.flatMap(({ data, resp }) => Object.entries(resp.avaliacoes || {}).filter(([, av]) => av !== 'outros').flatMap(([p, av]) =>
+    [['Indicação', resp.indicacoes?.[p]], ['Contraindicação', resp.contraindicacoes?.[p]]].flatMap(([tipo, texto]) => listaDe(texto).map(m =>
+      [{ data }, resp.pacientes_hora?.[p], p, resp.unidade, resp.turma, resp.modulo, LABEL_RESP[av] || '—', tipo, m.trim()]))));
+  return l.sort((a, b) => a[0].data.localeCompare(b[0].data) || a[2].localeCompare(b[2], 'pt-BR'));   // mesma pessoa junta; indicações antes das contraindicações
+}
 
+// ── Excel de verdade (.xlsx), com filtro ligado e cabeçalho fixo ──
+const CRC = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+function zipar(arquivos) {
+  const enc = new TextEncoder(), partes = [], indice = [];
+  let pos = 0;
+  const cab = (assinatura, meio, crc, tam, nome, fim) => {
+    const v = new DataView(new ArrayBuffer((fim ? 46 : 30)));
+    let o = 0; const p2 = x => { v.setUint16(o, x, true); o += 2; }, p4 = x => { v.setUint32(o, x, true); o += 4; };
+    p4(assinatura); if (fim) p2(20); p2(20); p2(0x0800); p2(0); p2(0); p2(0x21); p4(crc); p4(tam); p4(tam); p2(nome.length); p2(0);
+    if (fim) { p2(0); p2(0); p2(0); p4(0); p4(meio); }
+    return new Uint8Array(v.buffer);
+  };
+  Object.entries(arquivos).forEach(([n, texto]) => {
+    const nome = enc.encode(n), dados = enc.encode(texto);
+    let c = 0xFFFFFFFF; for (const x of dados) c = CRC[(c ^ x) & 255] ^ (c >>> 8);
+    c = (c ^ 0xFFFFFFFF) >>> 0;
+    partes.push(cab(0x04034b50, 0, c, dados.length, nome), nome, dados);
+    indice.push(cab(0x02014b50, pos, c, dados.length, nome, true), nome);
+    pos += 30 + nome.length + dados.length;
+  });
+  const tam = indice.reduce((s, x) => s + x.length, 0), f = new DataView(new ArrayBuffer(22)), n = Object.keys(arquivos).length;
+  f.setUint32(0, 0x06054b50, true); f.setUint16(8, n, true); f.setUint16(10, n, true); f.setUint32(12, tam, true); f.setUint32(16, pos, true);
+  return new Blob([...partes, ...indice, new Uint8Array(f.buffer)], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function montarXlsx(aba, colunas, linhas) {
+  const x = s => esc(String(s ?? '').replace(/[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, ''));
+  const letra = i => String.fromCharCode(65 + i), XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', NS = 'http://schemas.openxmlformats.org/', ult = letra(colunas.length - 1) + (linhas.length + 1);
+  const cel = (v, i, r) => {
+    const ref = letra(i) + r;
+    if (v && v.data) return `<c r="${ref}" s="2"><v>${Math.round(Date.parse(v.data + 'T00:00:00Z') / 864e5) + 25569}</v></c>`;
+    return `<c r="${ref}" s="${r === 1 ? 1 : v === 'Indicação' ? 4 : v === 'Contraindicação' ? 5 : 3}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  };
+  const linha = (l, r) => `<row r="${r}">${l.map((v, i) => cel(v, i, r)).join('')}</row>`;
+  const cor = c => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/></patternFill></fill>`, topo = '<alignment vertical="top" wrapText="1"/>';
+  return zipar({
+    '[Content_Types].xml': `${XML}<Types xmlns="${NS}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    '_rels/.rels': `${XML}<Relationships xmlns="${NS}package/2006/relationships"><Relationship Id="rId1" Type="${NS}officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    'xl/_rels/workbook.xml.rels': `${XML}<Relationships xmlns="${NS}package/2006/relationships"><Relationship Id="rId1" Type="${NS}officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${NS}officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    'xl/workbook.xml': `${XML}<workbook xmlns="${NS}spreadsheetml/2006/main" xmlns:r="${NS}officeDocument/2006/relationships"><sheets><sheet name="${x(aba)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'${x(aba)}'!$A$1:$${ult.replace(/(\d+)/, '$$$1')}</definedName></definedNames></workbook>`,
+    'xl/styles.xml': `${XML}<styleSheet xmlns="${NS}spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${cor('162033')}${cor('DCFCE7')}${cor('FEE2E2')}</fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="6"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1" applyAlignment="1">${topo}</xf><xf numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf><xf applyAlignment="1">${topo}</xf><xf fillId="3" applyFill="1" applyAlignment="1">${topo}</xf><xf fillId="4" applyFill="1" applyAlignment="1">${topo}</xf></cellXfs></styleSheet>`,
+    'xl/worksheets/sheet1.xml': `${XML}<worksheet xmlns="${NS}spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${colunas.map(([, w], i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${linha(colunas.map(c => c[0]), 1)}${linhas.map((l, i) => linha(l, i + 2)).join('')}</sheetData><autoFilter ref="A1:${ult}"/></worksheet>`,
+  });
+}
+
+async function exportarExcel(tipo, btn) {
+  const periodo = document.getElementById('exp-periodo').value, mes = document.getElementById('exp-mes').value, aviso = document.getElementById('exp-aviso');
+  const dizer = (t, erro) => { aviso.textContent = t; aviso.style.color = erro ? '#A32D2D' : 'var(--text-light)'; };
+  if (periodo === 'outro' && !/^\d{4}-\d{2}$/.test(mes)) { dizer('Escolha o mês.', true); return; }
+  const botoes = document.querySelectorAll('.btn-exportar');
+  botoes.forEach(b => b.disabled = true); dizer('Gerando a planilha...');
   try {
-    for (const data of datas) {
-      const r = await fetch(`${CONFIG.worker_url}/github/data/responses/${data}`,
-        { headers:comCracha({ Accept:'application/vnd.github.v3+json' }) });
-      if (r.status === 404) continue;
-      if (!r.ok) throw new Error('não consegui ler o dia ' + formatarData(data) + '. Tente de novo.');
-      const arquivos = await r.json();
-      if (!Array.isArray(arquivos)) continue;
-
-      for (const arq of arquivos) {
-        const d = await lerArquivo('data/responses/'+data+'/'+arq.name);
-        if (!d) continue;
-        const resp = d.content;
-
-        // Novo formato com submissoes
-        const submissoes    = resp.submissoes || [];
-        const avaliacoes    = resp.avaliacoes    || {};
-        const motivos       = resp.motivos       || {};
-        const indicacoes    = resp.indicacoes    || {};
-        const contraind     = resp.contraindicacoes || {};
-        const pacientes_hora= resp.pacientes_hora|| {};
-        const pacientes_prof= resp.pacientes_prof|| {};
-        const outros        = resp.outros        || [];
-        const modulo        = resp.modulo        || '';
-
-        // Obs por submissão (até 3)
-        const obs1 = submissoes[0]?.observacao || (resp.observacao||'');
-        const obs2 = submissoes[1]?.observacao || '';
-        const obs3 = submissoes[2]?.observacao || '';
-
-        // Data/hora do primeiro envio
-        const quando = submissoes[0]?.timestamp || resp.timestamp;
-        const envio = quando ? new Date(quando).toLocaleString('sv-SE', { timeZone:'America/Sao_Paulo' }).substring(0,16) : '';
-
-        for (const [paciente, avaliacao] of Object.entries(avaliacoes)) {
-          const lbl      = avaliacao==='sim'?'Dentro do Perfil':avaliacao==='nao'?'Fora do Perfil':avaliacao==='outros'?'Não compareceu':'—';
-          const motivo   = avaliacao==='nao' ? (motivos[paciente]||'') : '';
-          const indica   = indicacoes[paciente] || '';
-          const hora_pac = pacientes_hora[paciente] || '';
-          const prof     = anonimo(pacientes_prof[paciente] || resp.professor?.nome || '');
-          const encaixe  = outros.includes(paciente) ? 'Sim' : 'Não';
-          linhas.push([resp.unidade||'', envio, resp.turma||'', modulo, prof, hora_pac, paciente, encaixe, lbl, motivo, indica, contraind[paciente] || '', obs1, obs2, obs3]);
-        }
-      }
-    }
-  } catch(e) { alert('Erro ao buscar dados: '+e.message); return; }
-
-  if (linhas.length <= 1) { alert('Nenhuma avaliação encontrada para o período.'); return; }
-
-  // UTF-16 LE com BOM — Excel abre corretamente sem configuração
-  const tsv = linhas.map(l => l.map(c => String(c).replace(/\t/g,' ')).join('\t')).join('\r\n');
-  const buf = new ArrayBuffer(2 + tsv.length * 2);
-  const view = new DataView(buf);
-  view.setUint16(0, 0xFEFF, true);
-  for (let i = 0; i < tsv.length; i++) view.setUint16(2 + i * 2, tsv.charCodeAt(i), true);
-  const blob = new Blob([buf], {type:'text/csv;charset=utf-16le;'});
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement('a');
-  a.href = url; a.download = 'avaliacoes_'+label_periodo+'.csv'; a.click();
-  URL.revokeObjectURL(url);
+    const codigo = {};
+    if (tipo === 'todas') (await api('admin/professores')).forEach(p => {
+      if (!p.nome) return;
+      if (p.tipo !== 'professor') codigo[normalizar(p.nome)] = 'Equipe de apoio';
+      else if (p.codigo) codigo[normalizar(p.nome)] = 'Professor ' + p.codigo;
+    });
+    const lidos = await lerAvaliacoes(datasParaPeriodo(periodo, mes));
+    const linhas = tipo === 'todas' ? linhasTodas(lidos, n => n ? codigo[normalizar(n)] || 'Professor não identificado' : '') : linhasIndica(lidos);
+    if (!linhas.length) { dizer(tipo === 'todas' ? 'Nenhuma avaliação nesse período.' : 'Nenhuma indicação ou contraindicação nesse período.', true); return; }
+    const url = URL.createObjectURL(tipo === 'todas' ? montarXlsx('Avaliações', COLUNAS_TODAS, linhas) : montarXlsx('Indicações', COLUNAS_INDICA, linhas));
+    const a = document.createElement('a');
+    a.href = url; a.download = (tipo === 'todas' ? 'avaliacoes_' : 'indicacoes_') + (periodo === 'outro' ? mes : periodo === 'mes' ? dataHoje().slice(0,7) : periodo === 'semana' ? 'semana_' + dataHoje() : dataHoje()) + '.xlsx';
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    dizer('Planilha baixada: ' + linhas.length + (linhas.length === 1 ? ' linha.' : ' linhas.'));
+  } catch (e) { dizer('Não foi possível gerar: ' + e.message, true); }
+  finally { botoes.forEach(b => b.disabled = false); }
 }
 
 // ── Helpers ──
@@ -1433,6 +1479,7 @@ function normalizar(s) {
   return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]/g,'_').replace(/_+/g,'_').replace(/^_|_$/g,'');
 }
 
+document.getElementById('exp-base').href = CONFIG.base_indicacoes;
 document.getElementById('prof-email').addEventListener('keydown', e=>{ if(e.key==='Enter') fazerLogin(); });
 document.getElementById('prof-senha').addEventListener('keydown', e=>{ if(e.key==='Enter') fazerLogin(); });
 document.getElementById('admin-password').addEventListener('keydown', e=>{ if(e.key==='Enter') loginAdmin(); });
