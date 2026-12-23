@@ -1201,14 +1201,14 @@ async function enviarFormulario() {
 
   const vals = [...Object.values(state.salvos).map(s => s.resp), ...Object.values(state.pacientes_bloqueados)];
   const n = v => vals.filter(x => x === v).length, tot = vals.length, sim = n('sim');
-  const pct = tot > 0 ? Math.round((sim / tot) * 100) : 0;
-  const qual = pct >= 90 ? '🏆 Sucesso' : pct >= 70 ? '✅ Satisfatório' : '⚠️ Insatisfatório';
+  const vieram = sim + n('nao'), pct = vieram ? Math.round((sim / vieram) * 100) : 0;
+  const qual = !vieram ? '—' : pct >= 90 ? '🏆 Sucesso' : pct >= 50 ? '✅ Satisfatório' : '⚠️ Insatisfatório';
   document.getElementById('success-summary').innerHTML = `
     <div class="success-summary-row"><span>Total avaliados na turma</span><strong>${tot}</strong></div>
-    <div class="success-summary-row"><span>✓ Dentro do perfil</span><strong>${sim} (${pct}%)</strong></div>
+    <div class="success-summary-row"><span>✓ Dentro do perfil</span><strong>${sim}${vieram ? ` (${pct}% dos que compareceram)` : ''}</strong></div>
     <div class="success-summary-row"><span>✗ Fora do perfil</span><strong>${n('nao')}</strong></div>
     <div class="success-summary-row"><span>— Não compareceu</span><strong>${n('outros')}</strong></div>
-    <div class="success-summary-row"><span>Qualidade da agenda</span><strong>${qual}</strong></div>`;
+    <div class="success-summary-row"><span>Perfil dos pacientes</span><strong>${qual}</strong></div>`;
   showView('success-view');
 }
 
