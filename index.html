@@ -86,6 +86,24 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
 .patient-name{font-size:15px;font-weight:600;color:var(--navy);margin-bottom:12px}
 .patient-hora{display:inline-block;background:#e8f0fe;color:#1a56db;font-size:12px;font-weight:700;padding:2px 8px;border-radius:12px;margin-right:6px;font-variant-numeric:tabular-nums}
 .patient-date{font-size:11px;color:var(--text-light);font-weight:400;margin-left:8px}
+.patient-card.salvo{background:#EEF9F1;border:1.5px solid #A9DDB8}
+.salvo-linha{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.salvo-info{font-size:14px;color:#155724;flex:1;min-width:180px}
+.salvo-det{font-size:12.5px;color:#3D4F63;margin-top:6px;line-height:1.4;overflow-wrap:anywhere}
+.sem-borda{border:0;min-width:0}
+.salvar-linha{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+.btn-salvar,.btn-corrigir,#form-view .assess-btn{min-height:44px}
+#form-view{overflow-anchor:none}
+.btn-salvar{background:var(--navy);color:#fff;border:none;border-radius:8px;padding:9px 20px;font-size:13px;font-weight:700;cursor:pointer}
+.btn-corrigir{background:#fff;color:var(--navy);border:1px solid #CBD5E1;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer}
+fieldset:disabled{opacity:.65}
+.salvar-erro{font-size:13px;color:#A32D2D;font-weight:600}
+.envio-ajuda{font-size:12.5px;color:#56657A;margin-bottom:10px;line-height:1.4}
+@media(max-width:700px){.app-header::after{display:none}}
+.barra-turma{position:sticky;top:64px;z-index:5;background:var(--bg);padding:12px 0;margin-bottom:6px;font-size:14px;font-weight:600;color:var(--navy)}
+.barra-turma.hidden{display:none}
+.barra-trilho{height:8px;background:#DDE3EC;border-radius:4px;margin-top:6px;overflow:hidden}
+.barra-trilho>div{height:8px;width:0;background:var(--success);border-radius:4px;transition:width .3s}
 .assessment-btns{display:flex;gap:10px;flex-wrap:wrap}
 .assess-btn{flex:1;min-width:80px;padding:10px 8px;border-radius:8px;border:2px solid;font-size:13px;font-weight:700;cursor:pointer;transition:.2s;text-align:center}
 .assess-btn.sim{border-color:#C3E6CB;background:#F8FFF9;color:#155724}
@@ -270,15 +288,15 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
     </div>
   </div>
   <div class="form-header">
-    <button class="back-btn" style="margin-bottom:8px" onclick="showView('turma-view')">← Voltar</button>
+    <button class="back-btn" style="margin-bottom:8px" onclick="voltarParaTurmas()">← Voltar</button>
     <div class="form-header-title" id="form-turma-title">—</div>
     <div id="form-modulo-nome" style="font-size:13px;color:var(--text-secondary,#666);margin-top:2px;margin-bottom:2px;font-style:italic"></div>
     <div class="form-header-date" id="form-date">—</div>
   </div>
   <div class="app-main" style="padding-top:0">
-    <div id="correction-banner" class="correction-banner hidden">
-      <p>⚠️ Você já preencheu este módulo hoje. Deseja corrigir?</p>
-      <button class="btn-secondary" style="font-size:12px;padding:7px 14px;white-space:nowrap" onclick="habilitarCorrecao()">Corrigir</button>
+    <div class="barra-turma hidden" id="barra-turma">
+      <div id="barra-texto" aria-live="polite"></div>
+      <div class="barra-trilho"><div id="barra-cheia"></div></div>
     </div>
     <div class="patient-list" id="patient-list"></div>
     <div class="outros-section">
@@ -294,7 +312,9 @@ body{font-family:system-ui,-apple-system,Arial,sans-serif;background:var(--bg);c
       <textarea id="obs-geral" placeholder="Comentários gerais sobre a aula, perfil geral da turma, sugestões..." style="width:100%;padding:10px 12px;border:1.5px solid #DDE3EC;border-radius:8px;font-size:14px;min-height:90px;resize:vertical;font-family:inherit"></textarea>
     </div>
     <div style="padding-bottom:40px">
+      <div class="envio-ajuda">O que você salvou em cada paciente já está guardado. Este botão envia o que faltar e a observação geral.</div>
       <button class="submit-btn" id="submit-btn" onclick="enviarFormulario()">Enviar Avaliação</button>
+      <div class="salvar-erro" id="envio-erro" role="alert" style="margin-top:10px"></div>
     </div>
   </div>
 </div>
@@ -474,8 +494,7 @@ let DADOS = {
 
 let state = {
   user: null, unidade: null, especialidade: null, turma: null, modulo: null,
-  pacientes: [], respostas: {}, outrosPacientes: [],
-  jaPreenchido: false, modoCorrecao: false,
+  pacientes: [], respostas: {}, outrosPacientes: [], salvos: {}, editando: {}, situacao: {}, pacientes_bloqueados: {},
 };
 
 function showView(id) {
@@ -512,16 +531,6 @@ async function ghGet(path) {
   const d = await r.json();
   const bytes = Uint8Array.from(atob(d.content.replace(/\n/g,'')), c => c.charCodeAt(0));
   return { content: JSON.parse(new TextDecoder('utf-8').decode(bytes)), sha: d.sha };
-}
-
-async function ghPut(path, content, sha, message) {
-  const body = { message, content: btoa(unescape(encodeURIComponent(JSON.stringify(content, null, 2)))) };
-  if (sha) body.sha = sha;
-  const r = await fetch(
-    `${CONFIG.worker_url}/github/${path}`,
-    { method:'PUT', headers:comCracha({ 'Content-Type':'application/json' }), body:JSON.stringify(body) }
-  );
-  return r.ok;
 }
 
 // ── Login ──
@@ -596,8 +605,9 @@ async function entrarNoPortal(nome, email, isAdmin) {
 
 function mostrarErro(el, msg) { el.textContent = msg; el.style.display = 'block'; }
 function logout() {
+  if (!podeSairDoFormulario()) return;
   TOKEN = null;
-  state = { user:null, unidade:null, especialidade:null, turma:null, modulo:null, pacientes:[], respostas:{}, outrosPacientes:[], jaPreenchido:false, modoCorrecao:false };
+  state = { user:null, unidade:null, especialidade:null, turma:null, modulo:null, pacientes:[], respostas:{}, outrosPacientes:[], salvos:{}, editando:{}, situacao:{}, pacientes_bloqueados:{} };
   document.getElementById('prof-email').value = '';
   document.getElementById('prof-senha').value = '';
   document.getElementById('admin-email').value = '';
@@ -668,119 +678,21 @@ function renderTurmas() {
     </div>`).join('');
 }
 
-// ── Formulário ──
-async function selecionarTurma(el) {
-  const turma = el.dataset.turma;
-  state.turma = turma;
-  state.outrosPacientes = []; state.respostas = {}; state.modoCorrecao = false;
-  state.pacientes_bloqueados = {}; // {nome: nomeProfessor}
-  const hoje = dataHoje();
-  document.getElementById('form-header-name').textContent = state.user.nome;
-  document.getElementById('form-turma-title').textContent = turma + ' — ' + state.unidade;
-  document.getElementById('form-date').textContent = 'Hoje, ' + formatarData(hoje);
-  document.getElementById('submit-btn').disabled = false;
-  document.getElementById('submit-btn').textContent = 'Enviar Avaliação';
-  document.getElementById('submit-btn').onclick = () => enviarFormulario(false);
-
-  let pacientes = await carregarPacientes(turma, hoje);
-  if (!pacientes || !pacientes.length) pacientes = [];   // sem agenda carregada: o aviso aparece na lista
-
-  const resp = await verificarResposta(turma, hoje);
-  if (resp && resp.avaliacoes) {
-    const profAtual = state.user.email;
-    const minhasSub = (resp.submissoes||[]).filter(s => s.professor?.email === profAtual);
-    const meusPacientes = minhasSub.flatMap(s => s.pacientes||[]);
-
-    if (meusPacientes.length > 0) {
-      // Este professor já avaliou — modo correção para os seus pacientes
-      state.modoCorrecao = true;
-      meusPacientes.forEach(nome => { state.respostas[nome] = resp.avaliacoes[nome]; });
-      document.getElementById('correction-banner').classList.remove('hidden');
-      document.getElementById('submit-btn').disabled = true;
-    } else {
-      document.getElementById('correction-banner').classList.add('hidden');
-    }
-
-    // Bloquear pacientes avaliados por OUTROS professores
-    Object.entries(resp.avaliacoes).forEach(([nome, av]) => {
-      if (!meusPacientes.includes(nome)) {
-        const quemAvaliou = 'outro professor';   // anonimato entre colegas
-        state.pacientes_bloqueados[nome] = quemAvaliou;
-        state.respostas[nome] = av;
-      }
-    });
-
-    // Restaurar encaixes de outros professores
-    (resp.outros||[]).forEach(nome => {
-      if (!pacientes.find(p => p.nome === nome)) {
-        pacientes.push({nome, hora:'', encaixe:true});
-      }
-    });
-  } else {
-    document.getElementById('correction-banner').classList.add('hidden');
-  }
-
-  state.pacientes = pacientes;
-  renderPacientes();
-  document.getElementById('outros-tags').innerHTML = '';
-
-  // Verificar pendência no localStorage
-  const pendencia = localStorage.getItem('pendencia_portal');
-  if (pendencia) {
-    try {
-      const p = JSON.parse(pendencia);
-      if (p.turma === turma && (p.unidade || state.unidade) === state.unidade && p.data === hoje && p.professor?.email === state.user.email) {
-        if (confirm('Você tem uma avaliação pendente desta turma. Deseja recuperar?')) {
-          Object.entries(p.avaliacoes||{}).forEach(([k,v]) => { state.respostas[k] = v; });
-          const obsEl = document.getElementById('obs-geral');
-          if (obsEl && p.obs) obsEl.value = p.obs;
-          renderPacientes();
-        } else { localStorage.removeItem('pendencia_portal'); }
-      }
-    } catch(e) { localStorage.removeItem('pendencia_portal'); }
-  }
-
-  showView('form-view');
-}
-
 // Turma identificada por nome + unidade: "Dermatologia T4" de SP e de Campinas são turmas diferentes.
 const chaveTurma = (turma, unidade) => normalizar(turma) + '__' + normalizar(unidade || '');
 
-async function carregarPacientes(turma, data) {
-  state.modulo = null;
+function pacientesDaTurma(agenda, turma) {
   document.getElementById('form-modulo-nome').textContent = '';
-  try {
-    const d = await ghGet('data/patients/'+data+'.json');
-    if (!d) return null;
-    // Arquivo novo (chaves "turma__unidade") → só a da unidade escolhida; arquivo antigo → só pelo nome da turma
-    const formatoNovo = Object.keys(d.content).some(k => k.includes('__'));
-    const entrada = formatoNovo ? d.content[chaveTurma(turma, state.unidade)] : d.content[normalizar(turma)];
-    if (!entrada) return null;
-    // suporta formato novo { modulo, pacientes[] } e formato antigo (array)
-    if (Array.isArray(entrada)) return entrada;
-    state.modulo = entrada.modulo || null;
-    document.getElementById('form-modulo-nome').textContent = entrada.modulo ? '📋 ' + entrada.modulo : '';
-    return entrada.pacientes || null;
-  } catch(e) { return null; }
+  if (!agenda) return [];
+  // Arquivo novo (chaves "turma__unidade") → só a da unidade escolhida; arquivo antigo → só pelo nome da turma
+  const formatoNovo = Object.keys(agenda).some(k => k.includes('__'));
+  const entrada = agenda[formatoNovo ? chaveTurma(turma, state.unidade) : normalizar(turma)];
+  if (!entrada) return [];
+  if (Array.isArray(entrada)) return [...entrada];
+  state.modulo = entrada.modulo || null;
+  document.getElementById('form-modulo-nome').textContent = entrada.modulo ? '📋 ' + entrada.modulo : '';
+  return [...(entrada.pacientes || [])];
 }
-
-async function verificarResposta(turma, data) {
-  try {
-    const d = await ghGet('data/responses/'+data+'/'+chaveTurma(turma, state.unidade)+'.json');
-    return d ? d.content : null;
-  } catch(e) { return null; }
-}
-
-const EXEMPLOS_MODULOS = {
-  dermato:        'Ex: Dermatologia Cirúrgica, Tricologia, Laser e Luz Pulsada...',
-  tricologia:     'Ex: Tratamentos Capilares, Peelings Químicos, Microagulhamento...',
-  oftalmo:        'Ex: Oftalmologia Cirúrgica, Retina e Vítreo, Glaucoma...',
-  psiquiatria:    'Ex: Psiquiatria Infantil, Psiquiatria Digital, Dependência Química...',
-  endocrino:      'Ex: Nutrologia, Endocrinologia do Esporte, Tireoidologia...',
-  nutrologia:     'Ex: Endocrinologia, Nutrologia Pediátrica, Medicina do Esporte...',
-  pediatria:      'Ex: Neuropediatria, Pediatria Hospitalar, Adolescência...',
-  neuropediatria: 'Ex: Pediatria, Neurologia Adulto, Psiquiatria Infantil...',
-};
 
 // Módulos em que a indicação aparece também em "Dentro do Perfil" (comparação pelo começo do nome)
 const MODULOS_INDICA_DENTRO = ['avaliacao_estetica', 'dermatoses_inesteticas', 'dermatose_inestetica',
@@ -813,243 +725,468 @@ function listasDe(espId) {
 }
 const marcado = (lista, m) => (lista || '').split('; ').includes(m) ? 'checked' : '';
 
-function renderPacientes() {
-  if (!state.pacientes.length) {
-    document.getElementById('patient-list').innerHTML = '<div style="background:#fff8e6;border:1px solid #f1d98c;border-radius:10px;padding:14px 16px;font-size:14px;color:#92400e">'
-      + 'Nenhum paciente agendado foi encontrado para esta turma hoje. Confira se escolheu a <strong>unidade</strong> e a <strong>turma</strong> certas. '
-      + 'Se atendeu pacientes, inclua cada um em <strong>Pacientes adicionais</strong>, logo abaixo, e avise a coordenação.</div>';
-    return;
+// ── Avaliações: ler, gravar e conferir ──
+// Regra: "Já avaliado" só aparece depois que o servidor confirma a gravação.
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const esperar = ms => new Promise(r => setTimeout(r, ms));
+const LABEL_RESP = { sim:'Dentro do Perfil', nao:'Fora do Perfil', outros:'Não compareceu' };
+const MSG_FALHA  = '⚠️ Não foi salvo. Verifique a internet e tente de novo.';
+const MSG_SESSAO = '⚠️ Não foi salvo: seu acesso expirou. Saia e entre de novo; suas respostas ficaram guardadas neste aparelho.';
+
+async function pedirArquivo(caminho, opcoes = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const r = await fetch(`${CONFIG.worker_url}/github/${caminho}`, { ...opcoes, cache:'no-store', signal:ctrl.signal,
+      headers: comCracha({ Accept:'application/vnd.github.v3+json', 'Content-Type':'application/json' }) });
+    if (r.status === 401) { const e = new Error('Acesso expirado'); e.sessao = true; throw e; }
+    let d = null; try { d = await r.json(); } catch (e) { if (r.ok) throw e; }
+    return { ok: r.ok, status: r.status, d };
+  } finally { clearTimeout(timer); }
+}
+
+// null = arquivo não existe (ninguém avaliou). Qualquer outra falha vira erro: nunca fingir que está vazio.
+async function lerArquivo(caminho) {
+  const r = await pedirArquivo(caminho);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('Falha ao ler (' + r.status + ')');
+  const bytes = Uint8Array.from(atob(r.d.content.replace(/\n/g, '')), c => c.charCodeAt(0));
+  return { content: JSON.parse(new TextDecoder('utf-8').decode(bytes)), sha: r.d.sha };
+}
+
+// O GitHub pode devolver por alguns segundos a versão anterior: a última gravação confirmada aqui prevalece nesse período.
+const ultimaGravacao = {};
+async function lerRespostas(caminho) {
+  const atual = await lerArquivo(caminho), mem = ultimaGravacao[caminho];
+  if (mem && Date.now() - mem.quando < 90000 && (atual?.content.revisao || 0) < mem.content.revisao) return mem;
+  return atual;
+}
+
+// Dono da avaliação = quem enviou o paciente primeiro
+function ehMinha(base, nome, user) {
+  const s = (base.submissoes || []).find(s => (s.pacientes || []).includes(nome));
+  if (s) return (s.professor?.email || '').toLowerCase() === user.email.toLowerCase();
+  return base.pacientes_prof?.[nome] === user.nome;
+}
+
+function juntar(base, lote) {
+  const c = base ? JSON.parse(JSON.stringify(base)) : {};
+  Object.assign(c, { turma: lote.turma, unidade: lote.unidade, data: lote.data, modulo: lote.modulo || c.modulo || null });
+  ['avaliacoes','motivos','indicacoes','contraindicacoes','pacientes_hora','pacientes_prof','salvos_em'].forEach(k => { c[k] = c[k] || {}; });
+  c.outros = c.outros || []; c.submissoes = c.submissoes || [];
+  const agora = new Date().toISOString(), aceitos = [], recusados = [];
+  lote.itens.forEach(it => {
+    if (c.avaliacoes[it.nome] && !ehMinha(c, it.nome, lote.user)) { recusados.push(it.nome); return; }
+    c.avaliacoes[it.nome] = it.resp;
+    const por = (campo, valor) => { if (valor) c[campo][it.nome] = valor; else delete c[campo][it.nome]; };
+    por('motivos', it.det.motivo); por('indicacoes', it.det.indica); por('contraindicacoes', it.det.contra);
+    if (it.hora) c.pacientes_hora[it.nome] = it.hora;
+    c.pacientes_prof[it.nome] = c.pacientes_prof[it.nome] || lote.user.nome;
+    c.salvos_em[it.nome] = agora;
+    if (it.encaixe && !c.outros.includes(it.nome)) c.outros.push(it.nome);
+    aceitos.push(it.nome);
+  });
+  if (!aceitos.length && lote.obs === undefined) return { c: null, recusados };
+  // Um registro por professor (e não um por paciente), para não repetir a observação no dashboard e no Excel
+  let sub = c.submissoes.find(s => s.por_paciente && s.professor?.email === lote.user.email);
+  if (!sub) {
+    sub = { numero: c.submissoes.length + 1, professor: lote.user, timestamp: agora, por_paciente: true, pacientes: [], observacao: '', outros: [] };
+    c.submissoes.push(sub);
   }
-  const exemploModulo = EXEMPLOS_MODULOS[state.especialidade?.id] || 'Ex: nome do módulo indicado...';
-  document.getElementById('patient-list').innerHTML = state.pacientes.map((p,i) => {
-    const resp      = state.respostas[p.nome];
-    const det       = state.respostas['__det_'+p.nome] || {};
-    const bloqueado = !!(state.pacientes_bloqueados?.[p.nome]);
-    const quemAv    = state.pacientes_bloqueados?.[p.nome] || '';
-    const lblResp   = resp==='sim'?'✓ Dentro do Perfil':resp==='nao'?'✗ Fora do Perfil':resp==='outros'?'— Não compareceu':'';
-    if (bloqueado) return `<div class="patient-card" style="opacity:.7;background:#F8FAFC">
-      <div class="patient-name">${p.hora?'<span class="patient-hora">'+p.hora+'</span>':''} ${p.nome}${p.encaixe?'<span class="patient-date" style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:10px;margin-left:6px;font-size:11px;font-weight:700">ENCAIXE</span>':''}</div>
-      <div style="font-size:12px;color:#6B7A8D;margin-top:6px">Avaliado por <strong>${quemAv}</strong> — <span style="color:var(--navy)">${lblResp}</span></div>
-    </div>`;
-    return `<div class="patient-card">
-      <div class="patient-name">${p.hora?'<span class="patient-hora">'+p.hora+'</span>':''} ${p.nome}${p.encaixe?'<span class="patient-date" style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:10px;margin-left:6px;font-size:11px;font-weight:700">ENCAIXE</span>':''}${p.data&&p.data!==dataHoje()?'<span class="patient-date">⏰ '+formatarData(p.data)+'</span>':''}</div>
-      <div class="assessment-btns">
-        <button class="assess-btn sim ${resp==='sim'?'active':''}" onclick="avaliar(${i},'sim',this)">✓ Dentro do Perfil</button>
-        <button class="assess-btn nao ${resp==='nao'?'active':''}" onclick="avaliar(${i},'nao',this)">✗ Fora do Perfil</button>
-        <button class="assess-btn outros ${resp==='outros'?'active':''}" onclick="avaliar(${i},'outros',this)">— Não compareceu</button>
-      </div>
-      <div class="fora-perfil-detail ${mostrarDetalhe(resp)?'visible':''}" id="det-${i}">
-        <div id="det-motivo-box-${i}" style="${resp==='nao'?'':'display:none'}">
-          <label>Motivo (obrigatório)</label>
-          <input type="text" id="det-motivo-${i}" placeholder="Ex: paciente sem queda de cabelo ativa..." value="${det.motivo||''}" oninput="salvarDetalhe(${i})">
+  sub.atualizado_em = agora;
+  sub.pacientes = [...new Set([...sub.pacientes, ...aceitos])];
+  sub.outros = [...new Set([...sub.outros, ...lote.itens.filter(i => i.encaixe && aceitos.includes(i.nome)).map(i => i.nome)])];
+  if (lote.obs !== undefined) sub.observacao = lote.obs;
+  c.revisao = (c.revisao || 0) + 1;
+  return { c, recusados };
+}
+
+// Uma gravação por vez neste aparelho. Se um colega gravar no mesmo instante, relê e tenta de novo.
+let filaGravacao = Promise.resolve();
+function gravar(lote) { const p = filaGravacao.then(() => gravarAgora(lote)); filaGravacao = p.catch(() => {}); return p; }
+async function gravarAgora(lote) {
+  const inicio = Date.now();
+  for (let t = 1; ; t++) {
+    try {
+      const existente = await lerRespostas(lote.caminho);
+      const { c, recusados } = juntar(existente?.content, lote);
+      if (!c) return { content: existente.content, recusados };
+      const corpo = { message: 'Avaliação: ' + lote.turma + ' — ' + lote.user.nome, content: btoa(unescape(encodeURIComponent(JSON.stringify(c, null, 2)))) };
+      if (existente) corpo.sha = existente.sha;
+      const r = await pedirArquivo(lote.caminho, { method:'PUT', body: JSON.stringify(corpo) });
+      if (r.ok && r.d?.content?.sha) {
+        ultimaGravacao[lote.caminho] = { content: c, sha: r.d.content.sha, quando: Date.now() };
+        return { content: c, recusados };
+      }
+      delete ultimaGravacao[lote.caminho];
+    } catch (e) { if (e.sessao) throw e; }
+    if (t >= 6 || Date.now() - inicio > 25000) throw new Error('Falha ao gravar');
+    await esperar(400 * t + Math.random() * 500);
+  }
+}
+
+// ── Formulário ──
+const caminhoRespostas = () => 'data/responses/' + state.data + '/' + chaveTurma(state.turma, state.unidade) + '.json';
+const naoSalvos = () => state.pacientes.filter(p => state.respostas[p.nome] && !state.pacientes_bloqueados[p.nome] && (!state.salvos[p.nome] || state.editando[p.nome]));
+
+let aberturaTurma = 0;
+async function selecionarTurma(el) {
+  const vez = ++aberturaTurma, turma = el.dataset.turma, unidade = state.unidade, data = dataHoje();
+  const meta = el.querySelector?.('.turma-meta');
+  if (meta) meta.textContent = 'Abrindo...';
+  let agenda, resp;
+  try {
+    [agenda, resp] = await Promise.all([lerArquivo('data/patients/' + data + '.json'),
+      lerRespostas('data/responses/' + data + '/' + chaveTurma(turma, unidade) + '.json')]);
+  } catch (e) {
+    if (vez === aberturaTurma) alert(e.sessao ? 'Seu acesso expirou. Saia e entre de novo.' : 'Não foi possível carregar a turma agora. Verifique a internet e tente de novo.');
+    return;
+  } finally { if (meta) meta.textContent = 'Avaliação do dia'; }
+  if (vez !== aberturaTurma) return;   // abriu outra turma enquanto esta carregava
+
+  Object.assign(state, { turma, data, modulo: null, outrosPacientes: [], respostas: {}, salvos: {}, editando: {}, situacao: {}, pacientes_bloqueados: {}, rascunho: {}, ultimaLeitura: Date.now() });
+  document.getElementById('form-header-name').textContent = state.user.nome;
+  document.getElementById('form-turma-title').textContent = turma + ' — ' + unidade;
+  document.getElementById('form-date').textContent = 'Hoje, ' + formatarData(data);
+  state.pacientes = pacientesDaTurma(agenda?.content, turma);
+  if (resp) aplicarRespostas(resp.content);
+  document.getElementById('obs-geral').value = state.minhaObs = minhaObservacao(resp?.content);
+  situacaoEnvio('');
+  recuperarPendencia();
+  renderOutrosTags(); renderPacientes();
+  showView('form-view');
+}
+
+function minhaObservacao(c) {
+  return (c?.submissoes || []).find(s => s.por_paciente && s.professor?.email === state.user.email)?.observacao || '';
+}
+
+// Coloca na tela o que está gravado no servidor, sem apagar o que o professor está preenchendo
+// encerrados = pacientes que acabaram de ser enviados daqui (o rascunho deles não precisa mais ficar)
+function aplicarRespostas(c, encerrados = []) {
+  (c.outros || []).forEach(nome => {
+    if (c.avaliacoes?.[nome] && !state.pacientes.some(p => p.nome === nome)) state.pacientes.push({ nome, hora:'', encaixe:true });
+  });
+  Object.entries(c.avaliacoes || {}).forEach(([nome, resp]) => {
+    if (!ehMinha(c, nome, state.user)) {
+      const novidade = !state.pacientes_bloqueados[nome];
+      state.pacientes_bloqueados[nome] = resp;
+      // Colega avaliou quem eu estava preenchendo: aviso, mas não apago o que está escrito
+      if (encerrados.includes(nome)) delete state.rascunho[nome];
+      else if (state.rascunho[nome] || (novidade && state.respostas[nome])) { state.rascunho[nome] = true; return; }
+      delete state.respostas[nome]; delete state.respostas['__det_' + nome]; delete state.editando[nome]; delete state.salvos[nome];
+      return;
+    }
+    const det = { motivo: c.motivos?.[nome] || '', indica: c.indicacoes?.[nome] || '', contra: c.contraindicacoes?.[nome] || '' };
+    const quando = c.salvos_em?.[nome] || (c.submissoes || []).find(s => (s.pacientes || []).includes(nome))?.timestamp;
+    state.salvos[nome] = { resp, det, quando };
+    if (!state.editando[nome]) { state.respostas[nome] = resp; state.respostas['__det_' + nome] = { ...det }; }
+  });
+}
+
+function loteDe(pacientes, obs) {
+  return { turma: state.turma, unidade: state.unidade, data: state.data, modulo: state.modulo, user: { ...state.user }, caminho: caminhoRespostas(), obs,
+    itens: pacientes.map(p => {
+      const resp = state.respostas[p.nome], d = state.respostas['__det_' + p.nome] || {};
+      const usa = mostrarDetalhe(resp);
+      return { nome: p.nome, hora: p.hora, encaixe: !!p.encaixe, resp,
+        det: { motivo: resp === 'nao' ? (d.motivo || '').trim() : '', indica: usa ? d.indica || '' : '', contra: usa ? d.contra || '' : '' } };
+    }) };
+}
+const mesmaTurma = lote => state.turma === lote.turma && state.unidade === lote.unidade && state.data === lote.data && state.user?.email === lote.user.email;
+
+function aposGravar(lote, r) {
+  removerPendencia(lote);
+  if (!mesmaTurma(lote)) return;
+  lote.itens.forEach(it => { delete state.editando[it.nome]; delete state.situacao[it.nome]; });
+  aplicarRespostas(r.content, lote.itens.map(it => it.nome));
+  state.ultimaLeitura = Date.now();
+  renderPacientes(true);
+}
+
+async function salvarPaciente(idx) {
+  const p = state.pacientes[idx];
+  if (!p || state.situacao[p.nome]?.salvando) return;
+  if (!state.respostas[p.nome]) { state.situacao[p.nome] = { erro: 'Escolha uma opção antes de salvar.' }; atualizarCartao(idx); return; }
+  const lote = loteDe([p]);
+  state.situacao[p.nome] = { salvando: true }; atualizarCartao(idx);
+  try {
+    const r = await gravar(lote);
+    aposGravar(lote, r);
+    if (r.recusados.length && mesmaTurma(lote)) alert(p.nome + ' já tinha sido avaliado por outro professor. A avaliação dele foi mantida.');
+  } catch (e) {
+    guardarPendencia(lote);
+    if (!mesmaTurma(lote)) { alert('A avaliação de ' + p.nome + ' (' + lote.turma + ') não foi salva. Abra a turma de novo para recuperar.'); return; }
+    state.situacao[p.nome] = { erro: e.sessao ? MSG_SESSAO : MSG_FALHA };
+    atualizarCartao(state.pacientes.findIndex(x => x.nome === p.nome));
+  }
+}
+
+function corrigirPaciente(idx) {
+  const nome = state.pacientes[idx].nome;
+  state.editando[nome] = true; atualizarCartao(idx);
+}
+function cancelarCorrecao(idx) {
+  const nome = state.pacientes[idx].nome, s = state.salvos[nome];
+  delete state.editando[nome]; delete state.situacao[nome];
+  state.respostas[nome] = s.resp; state.respostas['__det_' + nome] = { ...s.det };
+  atualizarCartao(idx);
+}
+
+function renderBarra() {
+  const tot = state.pacientes.length;
+  const feitos = state.pacientes.filter(p => state.pacientes_bloqueados[p.nome] || state.salvos[p.nome]).length;
+  document.getElementById('barra-turma').classList.toggle('hidden', !tot);
+  document.getElementById('barra-texto').textContent = feitos + ' de ' + tot + (tot === 1 ? ' paciente já avaliado' : ' pacientes já avaliados');
+  document.getElementById('barra-cheia').style.width = (tot ? Math.round(feitos / tot * 100) : 0) + '%';
+}
+
+const horaDe = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' }); };
+const listaDe = t => (t || '').split('; ').filter(Boolean);
+
+function linhaSalvar(p, i) {
+  const sit = state.situacao[p.nome] || {}, salvo = state.salvos[p.nome];
+  if (state.rascunho[p.nome]) return `<span class="salvar-erro" role="alert">🔒 Outro professor acabou de avaliar este paciente (${LABEL_RESP[state.pacientes_bloqueados[p.nome]] || ''}). Vale a avaliação dele. O que você escreveu continua aqui até você clicar em Entendi.</span>
+        <button class="btn-corrigir" onclick="largarRascunho(${i})">Entendi</button>`;
+  return `<button class="btn-salvar" onclick="salvarPaciente(${i})">${sit.salvando ? 'Salvando...' : salvo ? 'Salvar correção' : 'Salvar'}</button>
+        ${salvo ? `<button class="btn-corrigir" onclick="cancelarCorrecao(${i})">Cancelar</button>` : ''}
+        <span class="salvar-erro" role="alert">${sit.erro || ''}</span>`;
+}
+function largarRascunho(i) {
+  const nome = state.pacientes[i].nome;
+  delete state.rascunho[nome]; delete state.respostas[nome]; delete state.respostas['__det_' + nome]; delete state.editando[nome]; delete state.situacao[nome];
+  atualizarCartao(i);
+}
+
+function htmlCartao(p, i) {
+  const resp = state.respostas[p.nome], det = state.respostas['__det_' + p.nome] || {}, sit = state.situacao[p.nome] || {};
+  const encaixe = p.encaixe ? '<span class="patient-date" style="background:#FEF3C7;color:#92400E;padding:2px 8px;border-radius:10px;margin-left:6px;font-size:11px;font-weight:700">ENCAIXE</span>' : '';
+  const titulo = `<div class="patient-name">${p.hora ? '<span class="patient-hora">' + esc(p.hora) + '</span>' : ''} ${esc(p.nome)}${encaixe}</div>`;
+
+  if (state.pacientes_bloqueados[p.nome] && !state.rascunho[p.nome]) return `<div class="patient-card" style="background:#F8FAFC">${titulo}
+      <div class="salvo-info" style="color:#56657A">🔒 Avaliado por outro professor — ${LABEL_RESP[state.pacientes_bloqueados[p.nome]] || ''}</div></div>`;
+
+  const salvo = state.salvos[p.nome];
+  if (salvo && !state.editando[p.nome]) {
+    const h = horaDe(salvo.quando);
+    const linha = (rot, txt) => txt ? `<div class="salvo-det"><strong>${rot}:</strong> ${esc(txt)}</div>` : '';
+    return `<div class="patient-card salvo">${titulo}
+      <div class="salvo-linha"><div class="salvo-info">✓ Já avaliado${h ? ' às ' + h : ''} — <strong>${LABEL_RESP[salvo.resp] || ''}</strong></div>
+        <button class="btn-corrigir" onclick="corrigirPaciente(${i})" aria-label="Corrigir ${esc(p.nome)}">Corrigir</button></div>
+      ${linha('Motivo', salvo.det.motivo)}${linha('Indicação', salvo.det.indica)}${linha('Contraindicação', salvo.det.contra)}</div>`;
+  }
+
+  const listas = listasDe(state.especialidade?.id);
+  const extra = (texto, opcoes) => listaDe(texto).filter(x => !opcoes.includes(x)).join('; ');
+  const opcoes = (lista, texto) => lista.map(m => `<label class="indica-opcao"><input type="checkbox" value="${esc(m)}" ${marcado(texto, m)} onchange="salvarDetalhe(${i})"><span>${esc(m)}</span></label>`).join('');
+  const outros = (id, fn, texto) => `<label class="indica-opcao"><input type="checkbox" id="${id}-check-${i}" ${texto ? 'checked' : ''} onchange="${fn}(${i})"><span>Outros</span></label>
+            <input type="text" id="${id}-txt-${i}" placeholder="Descreva o módulo..." value="${esc(texto)}" oninput="salvarDetalhe(${i})" style="display:${texto ? 'block' : 'none'};width:100%;margin-top:6px;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">`;
+  const caixa = 'border:1.5px solid #F5C6CB;border-radius:8px;padding:10px 12px;background:#fff;font-size:13px;max-height:180px;overflow-y:auto';
+  const botao = v => `<button class="assess-btn ${v} ${resp === v ? 'active' : ''}" aria-pressed="${resp === v}" onclick="avaliar(${i},'${v}',this)">${{ sim:'✓ ', nao:'✗ ', outros:'— ' }[v]}${LABEL_RESP[v]}</button>`;
+
+  return `<div class="patient-card">${titulo}
+    <fieldset class="sem-borda" ${sit.salvando ? 'disabled' : ''}>
+      <div class="assessment-btns">${botao('sim')}${botao('nao')}${botao('outros')}</div>
+      <div class="fora-perfil-detail ${mostrarDetalhe(resp) ? 'visible' : ''}" id="det-${i}">
+        <div id="det-motivo-box-${i}" style="${resp === 'nao' ? '' : 'display:none'}">
+          <label for="det-motivo-${i}">Motivo (obrigatório)</label>
+          <input type="text" id="det-motivo-${i}" placeholder="Ex: paciente sem queda de cabelo ativa..." value="${esc(det.motivo)}" oninput="salvarDetalhe(${i})">
         </div>
         <div>
           <label id="det-indica-titulo-${i}">${textosIndica(resp).titulo}</label>
           <div class="indica-ajuda" id="det-indica-ajuda-${i}">${textosIndica(resp).ajuda}</div>
-          <div id="det-indica-${i}" style="border:1.5px solid #F5C6CB;border-radius:8px;padding:10px 12px;background:#fff;font-size:13px;max-height:180px;overflow-y:auto">
-            ${listasDe(state.especialidade?.id).indica.map(m=>`<label class="indica-opcao"><input type="checkbox" value="${m}" ${marcado(det.indica, m)} onchange="salvarDetalhe(${i})"><span>${m}</span></label>`).join('')}
-            <label class="indica-opcao"><input type="checkbox" id="det-outros-check-${i}" onchange="toggleOutrosModulo(${i})"><span>Outros</span></label>
-            <input type="text" id="det-outros-txt-${i}" placeholder="Descreva o módulo..." oninput="salvarDetalhe(${i})" style="display:none;width:100%;margin-top:6px;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">
-          </div>
+          <div id="det-indica-${i}" style="${caixa}">${opcoes(listas.indica, det.indica)}${outros('det-outros', 'toggleOutrosModulo', extra(det.indica, listas.indica))}</div>
         </div>
-        ${listasDe(state.especialidade?.id).contra ? `
-        <div>
+        ${listas.contra ? `<div>
           <label>Contraindicação: de quais módulos este paciente <strong style="font-weight:800;text-decoration:underline;text-underline-offset:3px">não</strong> deve participar?</label>
           <div class="indica-ajuda">De acordo com a sua avaliação, marque os módulos que não são indicados para este paciente. Opcional, pode marcar mais de um.</div>
-          <div id="det-contra-${i}" style="border:1.5px solid #F5C6CB;border-radius:8px;padding:10px 12px;background:#fff;font-size:13px;max-height:180px;overflow-y:auto">
-            ${listasDe(state.especialidade?.id).contra.map(m=>`<label class="indica-opcao"><input type="checkbox" value="${m}" ${marcado(det.contra, m)} onchange="salvarDetalhe(${i})"><span>${m}</span></label>`).join('')}
-            <label class="indica-opcao"><input type="checkbox" id="det-contra-outros-check-${i}" onchange="toggleOutrosContra(${i})"><span>Outros</span></label>
-            <input type="text" id="det-contra-outros-txt-${i}" placeholder="Descreva o módulo..." oninput="salvarDetalhe(${i})" style="display:none;width:100%;margin-top:6px;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px">
-          </div>` : ''}
-        </div>
+          <div id="det-contra-${i}" style="${caixa}">${opcoes(listas.contra, det.contra)}${outros('det-contra-outros', 'toggleOutrosContra', extra(det.contra, listas.contra))}</div>
+        </div>` : ''}
       </div>
-    </div>`;
-  }).join('');
+      <div class="salvar-linha">${linhaSalvar(p, i)}</div>
+    </fieldset></div>`;
+}
+
+function atualizarCartao(i) {
+  const el = document.getElementById('cartao-' + i);
+  if (el) { el.innerHTML = htmlCartao(state.pacientes[i], i); el.dataset.assinatura = assinatura(state.pacientes[i]); }
+  renderBarra();
+}
+// Só redesenha o que mudou, para não atrapalhar quem está digitando
+const assinatura = p => JSON.stringify([p.nome, state.rascunho[p.nome] || 0, state.pacientes_bloqueados[p.nome] || 0, state.editando[p.nome] ? 'editando' : state.salvos[p.nome] || 0, state.situacao[p.nome] || 0]);
+
+function renderPacientes(soMudancas) {
+  const lista = document.getElementById('patient-list');
+  renderBarra();
+  if (!state.pacientes.length) {
+    lista.innerHTML = '<div style="background:#fff8e6;border:1px solid #f1d98c;border-radius:10px;padding:14px 16px;font-size:14px;color:#92400e">'
+      + 'Nenhum paciente agendado foi encontrado para esta turma hoje. Confira se escolheu a <strong>unidade</strong> e a <strong>turma</strong> certas. '
+      + 'Se atendeu pacientes, inclua cada um em <strong>Pacientes adicionais</strong>, logo abaixo, e avise a coordenação.</div>';
+    return;
+  }
+  const caixa = (p, i) => `<div id="cartao-${i}" data-assinatura="${esc(assinatura(p))}">${htmlCartao(p, i)}</div>`;
+  const naTela = lista.querySelectorAll('[id^="cartao-"]').length;
+  if (soMudancas && naTela && naTela <= state.pacientes.length) {
+    // O que o professor está vendo não pode pular quando um cartão de cima muda de tamanho
+    const foco = document.activeElement?.closest?.('#form-view .patient-card, #form-view .obs-section');
+    const ancora = (foco && lista.contains(foco) ? foco.parentElement : foco) || [...lista.children].find(e => e.getBoundingClientRect().bottom > 130);
+    const antes = ancora?.getBoundingClientRect().top;
+    state.pacientes.forEach((p, i) => {
+      const el = document.getElementById('cartao-' + i);
+      if (!el) { lista.insertAdjacentHTML('beforeend', caixa(p, i)); return; }   // encaixe do colega entra no fim, sem redesenhar a lista
+      if (el.dataset.assinatura === assinatura(p)) return;
+      const linha = state.rascunho[p.nome] && el.querySelector('.salvar-linha');
+      if (linha) { linha.innerHTML = linhaSalvar(p, i); el.dataset.assinatura = assinatura(p); } else atualizarCartao(i);
+    });
+    if (ancora?.isConnected) window.scrollBy({ top: ancora.getBoundingClientRect().top - antes, behavior: 'instant' });
+    return;
+  }
+  lista.innerHTML = state.pacientes.map(caixa).join('');
 }
 
 function avaliar(idx, valor, btn) {
-  if (state.jaPreenchido && !state.modoCorrecao) return;
-  state.respostas[state.pacientes[idx].nome] = valor;
-  btn.closest('.patient-card').querySelectorAll('.assess-btn').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  const det = document.getElementById('det-'+idx);
-  if (det) det.classList.toggle('visible', mostrarDetalhe(valor));
-  const motivoBox = document.getElementById('det-motivo-box-'+idx);
-  if (motivoBox) motivoBox.style.display = valor === 'nao' ? '' : 'none';
-  const titulo = document.getElementById('det-indica-titulo-'+idx);
-  const ajuda  = document.getElementById('det-indica-ajuda-'+idx);
-  if (titulo) titulo.textContent = textosIndica(valor).titulo;
-  if (ajuda)  ajuda.textContent  = textosIndica(valor).ajuda;
+  const nome = state.pacientes[idx].nome;
+  state.respostas[nome] = valor;
+  if (state.situacao[nome]) { delete state.situacao[nome]; const e = btn.closest('.patient-card').querySelector('.salvar-erro'); if (e) e.textContent = ''; }
+  btn.closest('.patient-card').querySelectorAll('.assess-btn').forEach(b => { b.classList.toggle('active', b === btn); b.setAttribute('aria-pressed', b === btn); });
+  document.getElementById('det-'+idx).classList.toggle('visible', mostrarDetalhe(valor));
+  document.getElementById('det-motivo-box-'+idx).style.display = valor === 'nao' ? '' : 'none';
+  document.getElementById('det-indica-titulo-'+idx).textContent = textosIndica(valor).titulo;
+  document.getElementById('det-indica-ajuda-'+idx).textContent  = textosIndica(valor).ajuda;
 }
 
-function toggleOutrosModulo(idx) {
-  const check = document.getElementById('det-outros-check-'+idx);
-  const txt   = document.getElementById('det-outros-txt-'+idx);
-  if (txt) txt.style.display = check?.checked ? 'block' : 'none';
+function alternarOutros(idx, id) {
+  const check = document.getElementById(id+'-check-'+idx), txt = document.getElementById(id+'-txt-'+idx);
+  txt.style.display = check.checked ? 'block' : 'none';
   salvarDetalhe(idx);
 }
+function toggleOutrosModulo(idx) { alternarOutros(idx, 'det-outros'); }
+function toggleOutrosContra(idx) { alternarOutros(idx, 'det-contra-outros'); }
 
-function toggleOutrosContra(idx) {
-  const check = document.getElementById('det-contra-outros-check-'+idx);
-  const txt   = document.getElementById('det-contra-outros-txt-'+idx);
-  if (txt) txt.style.display = check?.checked ? 'block' : 'none';
-  salvarDetalhe(idx);
-}
-
-function lerMarcados(idx, prefixo, idOutros, idTxt) {
-  const box = document.getElementById(prefixo+idx);
-  const lista = [];
-  if (box) box.querySelectorAll('input[type=checkbox]:not(#'+idOutros+idx+')').forEach(cb => { if (cb.checked) lista.push(cb.value); });
-  const outros = document.getElementById(idOutros+idx), txt = document.getElementById(idTxt+idx);
+function lerMarcados(idx, caixa, idOutros) {
+  const box = document.getElementById(caixa+idx);
+  if (!box) return '';
+  const lista = [...box.querySelectorAll('input[type=checkbox]:checked')].filter(cb => cb.id !== idOutros+'-check-'+idx).map(cb => cb.value);
+  const outros = document.getElementById(idOutros+'-check-'+idx), txt = document.getElementById(idOutros+'-txt-'+idx);
   if (outros?.checked && txt?.value.trim()) lista.push(txt.value.trim());
   return lista.join('; ');
 }
-
 function salvarDetalhe(idx) {
-  const nome   = state.pacientes[idx].nome;
-  const motivo = document.getElementById('det-motivo-'+idx)?.value || '';
-  const container = document.getElementById('det-indica-'+idx);
-  const checkboxes = container ? container.querySelectorAll('input[type=checkbox]:not(#det-outros-check-'+idx+')') : [];
-  const modulos = [];
-  checkboxes.forEach(cb => { if (cb.checked) modulos.push(cb.value); });
-  const outrosCheck = document.getElementById('det-outros-check-'+idx);
-  const outrosTxt   = document.getElementById('det-outros-txt-'+idx);
-  if (outrosCheck?.checked && outrosTxt?.value.trim()) modulos.push(outrosTxt.value.trim());
-  const contra = lerMarcados(idx, 'det-contra-', 'det-contra-outros-check-', 'det-contra-outros-txt-');
-  state.respostas['__det_'+nome] = { motivo, indica: modulos.join('; '), contra };
+  state.respostas['__det_'+state.pacientes[idx].nome] = { motivo: document.getElementById('det-motivo-'+idx)?.value || '',
+    indica: lerMarcados(idx, 'det-indica-', 'det-outros'), contra: lerMarcados(idx, 'det-contra-', 'det-contra-outros') };
 }
 
-function habilitarCorrecao() {
-  state.modoCorrecao = true;
-  document.getElementById('correction-banner').classList.add('hidden');
-  document.getElementById('submit-btn').disabled = false;
-}
-
+// ── Pacientes adicionais (encaixes) ──
 function adicionarOutros() {
   const input = document.getElementById('outros-nome-input');
-  const nome = input.value.trim(); if (!nome) return;
+  const nome = input.value.trim().replace(/\s+/g, ' '); if (!nome) return;
+  if (state.pacientes.some(p => normalizar(p.nome) === normalizar(nome))) { alert('Este paciente já está na lista.'); return; }
   state.outrosPacientes.push(nome);
-  state.pacientes.push({nome, hora: '', encaixe: true});
-  state.respostas[nome] = null;
+  state.pacientes.push({ nome, hora:'', encaixe:true });
   input.value = ''; renderOutrosTags(); renderPacientes();
 }
-
 function renderOutrosTags() {
   document.getElementById('outros-tags').innerHTML = state.outrosPacientes.map((n,i) =>
-    `<div class="outros-tag">${n}<button onclick="removerOutros(${i})">×</button></div>`).join('');
+    `<div class="outros-tag">${esc(n)}<button onclick="removerOutros(${i})" aria-label="Remover ${esc(n)}">×</button></div>`).join('');
 }
-
 function removerOutros(i) {
   const nome = state.outrosPacientes[i];
-  delete state.respostas[nome];
-  delete state.respostas['__det_'+nome];
+  if (state.salvos[nome] || state.pacientes_bloqueados[nome] || state.situacao[nome]?.salvando) { alert('Este paciente já foi avaliado e salvo. Para mudar, use o botão Corrigir.'); return; }
+  delete state.respostas[nome]; delete state.respostas['__det_'+nome]; delete state.situacao[nome];
   state.outrosPacientes.splice(i,1);
   state.pacientes = state.pacientes.filter(p => !(p.encaixe && p.nome === nome));
   renderOutrosTags(); renderPacientes();
 }
 
-function coletarSubmissao() {
-  const motivos = {}, indicacoes = {}, contraindicacoes = {};
-  state.pacientes.forEach(p => {
-    const det = state.respostas['__det_'+p.nome];
-    if (det) { motivos[p.nome] = det.motivo||''; indicacoes[p.nome] = det.indica||''; if (det.contra) contraindicacoes[p.nome] = det.contra; }
+// ── Respostas que não chegaram ao servidor: ficam no aparelho até salvar (só do dia) ──
+const lerPendencias = () => { try { return JSON.parse(localStorage.getItem('pendencias_portal')) || []; } catch (e) { return []; } };
+function escreverPendencias(l) {
+  try { l = l.filter(x => x.data === dataHoje()); if (l.length) localStorage.setItem('pendencias_portal', JSON.stringify(l)); else localStorage.removeItem('pendencias_portal'); } catch (e) {}
+}
+const mesmaPendencia = (x, lote, nome) => x.caminho === lote.caminho && x.email === lote.user.email && x.item.nome === nome;
+function guardarPendencia(lote) {
+  const outras = lerPendencias().filter(x => !lote.itens.some(i => mesmaPendencia(x, lote, i.nome)));
+  escreverPendencias([...outras, ...lote.itens.map(item => ({ caminho: lote.caminho, data: lote.data, email: lote.user.email, item }))]);
+}
+function removerPendencia(lote) { escreverPendencias(lerPendencias().filter(x => !lote.itens.some(i => mesmaPendencia(x, lote, i.nome)))); }
+function recuperarPendencia() {
+  const minhas = lerPendencias().filter(x => x.caminho === caminhoRespostas() && x.email === state.user.email && !state.pacientes_bloqueados[x.item.nome]);
+  minhas.forEach(({ item }) => {
+    if (!state.pacientes.some(p => p.nome === item.nome)) { state.pacientes.push({ nome: item.nome, hora:'', encaixe:true }); state.outrosPacientes.push(item.nome); }
+    state.respostas[item.nome] = item.resp; state.respostas['__det_' + item.nome] = { ...item.det };
+    if (state.salvos[item.nome]) state.editando[item.nome] = true;
+    state.situacao[item.nome] = { erro: 'Esta avaliação ficou sem salvar. Confira e clique em Salvar.' };
   });
-  const obsGeral = document.getElementById('obs-geral')?.value.trim() || '';
-  const avaliacoesFiltradas = {};
-  Object.entries(state.respostas).forEach(([k,v]) => { if (!k.startsWith('__det_') && v) avaliacoesFiltradas[k] = v; });
-  const pacientes_hora = {};
-  state.pacientes.forEach(p => { if (p.hora) pacientes_hora[p.nome] = p.hora; });
-  return { motivos, indicacoes, contraindicacoes, obsGeral, avaliacoesFiltradas, pacientes_hora };
 }
 
-function mesclarPayload(existente, novaSubmissao, professor, obsGeral, motivos, indicacoes, pacientes_hora, outrosPacientes, contraindicacoes = {}) {
-  const base = existente || { avaliacoes:{}, motivos:{}, indicacoes:{}, pacientes_prof:{}, pacientes_hora:{}, submissoes:[], outros:[] };
-  // Pacientes do professor atual que ele avaliou agora
-  const pacientesAvaliados = Object.keys(novaSubmissao);
-  // Merge: existente prevalece, novo só preenche os não avaliados
-  const avaliacoes    = { ...novaSubmissao, ...base.avaliacoes };
-  const motivosMerge  = { ...motivos,       ...base.motivos    };
-  const indicacoesMerge = { ...indicacoes, ...base.indicacoes  };
-  const contraMerge     = { ...contraindicacoes, ...(base.contraindicacoes || {}) };
-  const horaMerge     = { ...pacientes_hora,...base.pacientes_hora };
-  const profMerge     = { ...base.pacientes_prof };
-  pacientesAvaliados.forEach(nome => { if (!profMerge[nome]) profMerge[nome] = professor.nome; });
-  const outrosMerge = [...new Set([...(base.outros||[]), ...outrosPacientes])];
-  const numSub = (base.submissoes||[]).length + 1;
-  const submissoes = [...(base.submissoes||[]), {
-    numero: numSub, professor, timestamp: new Date().toISOString(),
-    pacientes: pacientesAvaliados, observacao: obsGeral, outros: outrosPacientes
-  }];
-  return { turma: state.turma, unidade: state.unidade, data: dataHoje(),
-    modulo: state.modulo || null,
-    avaliacoes, motivos: motivosMerge, indicacoes: indicacoesMerge, contraindicacoes: contraMerge,
-    pacientes_hora: horaMerge, pacientes_prof: profMerge,
-    outros: outrosMerge, submissoes };
-}
-
-function salvarPendenciaLocal() {
-  const { motivos, indicacoes, contraindicacoes, obsGeral, avaliacoesFiltradas, pacientes_hora } = coletarSubmissao();
-  localStorage.setItem('pendencia_portal', JSON.stringify({
-    turma: state.turma, unidade: state.unidade, data: dataHoje(),
-    professor: state.user, avaliacoes: avaliacoesFiltradas,
-    motivos, indicacoes, contraindicacoes, pacientes_hora, outros: state.outrosPacientes, obs: obsGeral
-  }));
-}
-
-async function enviarFormulario(isRetry) {
-  const naoAv = state.pacientes.filter(p => !state.respostas[p.nome] && !p.encaixe);
-  if (!isRetry && naoAv.length && !confirm(naoAv.length+' paciente(s) sem avaliação. Enviar assim mesmo?')) return;
-  const btn = document.getElementById('submit-btn');
-  btn.textContent = 'Enviando...'; btn.disabled = true;
-
-  const hoje = dataHoje();
-  const chave = chaveTurma(state.turma, state.unidade);
-  const { motivos, indicacoes, contraindicacoes, obsGeral, avaliacoesFiltradas, pacientes_hora } = coletarSubmissao();
-  let tentativas = 0;
-
-  while (tentativas < 3) {
-    tentativas++;
-    try {
-      const existingRaw = await ghGet('data/responses/'+hoje+'/'+chave+'.json');
-      const existente = existingRaw?.content || null;
-      const numSub = ((existente?.submissoes||[]).length) + 1;
-      if (isRetry && numSub > 1) {
-        const obsEl = document.getElementById('obs-geral');
-        if (obsEl) obsEl.placeholder = 'Observação '+numSub+' (sua avaliação será mesclada como Avaliação '+numSub+')';
-      }
-      const merged = mesclarPayload(existente, avaliacoesFiltradas, state.user, obsGeral, motivos, indicacoes, pacientes_hora, state.outrosPacientes, contraindicacoes);
-      const ok = await ghPut('data/responses/'+hoje+'/'+chave+'.json', merged, existingRaw?.sha, 'Avaliação: '+state.turma+' — '+state.user.nome);
-      if (ok) { localStorage.removeItem('pendencia_portal'); break; }
-      // 409 conflict: aguarda e tenta novamente
-      if (tentativas < 3) await new Promise(r => setTimeout(r, 1500));
-    } catch(e) { break; }
-  }
-
-  // Se após 3 tentativas ainda falhou, mostra botão reenviar
-  const btnFinal = document.getElementById('submit-btn');
-  if (tentativas >= 3) {
-    btnFinal.textContent = '⚠️ Conflito — Reenviar';
-    btnFinal.disabled = false;
-    btnFinal.onclick = () => enviarFormulario(true);
-    const obsEl = document.getElementById('obs-geral');
-    if (obsEl) { obsEl.placeholder = 'Avaliação 2 — Adicione sua observação antes de reenviar'; obsEl.style.borderColor = '#F0DDB0'; }
-    alert('Outro professor enviou ao mesmo tempo. Suas avaliações foram mantidas. Aguarde alguns segundos e clique em Reenviar.');
+// ── Página que ficou aberta: ao voltar, busca o que os colegas já fizeram ──
+let sincronizando = false;
+async function sincronizar() {
+  if (sincronizando || !TOKEN || document.hidden || !document.getElementById('form-view').classList.contains('active')) return;
+  if (Date.now() - state.ultimaLeitura < 5000) return;
+  if (state.data !== dataHoje()) {
+    if (!naoSalvos().length && document.getElementById('obs-geral').value.trim() === state.minhaObs) { alert('A lista aberta era de ' + formatarData(state.data) + '. Escolha a turma de novo para ver os pacientes de hoje.'); showView('turma-view'); }
     return;
   }
+  sincronizando = true;
+  const caminho = caminhoRespostas(), user = state.user;
+  try {
+    const r = await lerRespostas(caminho);
+    if (state.user === user && caminhoRespostas() === caminho) { state.ultimaLeitura = Date.now(); if (r) { aplicarRespostas(r.content); renderPacientes(true); } }
+  } catch (e) { /* sem internet agora: a tela fica como está e o Salvar avisa se falhar */ }
+  finally { sincronizando = false; }
+}
+document.addEventListener('visibilitychange', sincronizar);
+window.addEventListener('focus', sincronizar);
+setInterval(sincronizar, 30000);   // tela aberta e parada: confere os colegas a cada 30 segundos
+window.addEventListener('beforeunload', e => { if (document.getElementById('form-view').classList.contains('active') && naoSalvos().length) { e.preventDefault(); e.returnValue = ''; } });
 
-  const vals = Object.values(avaliacoesFiltradas);
-  const sim  = vals.filter(v=>v==='sim').length;
-  const nao  = vals.filter(v=>v==='nao').length;
-  const falt = vals.filter(v=>v==='outros').length;
-  const tot  = vals.length;
-  const pct  = tot>0 ? Math.round((sim/tot)*100) : 0;
-  const qual = pct>=90?'🏆 Sucesso':pct>=70?'✅ Satisfatório':'⚠️ Insatisfatório';
+function podeSairDoFormulario() {
+  if (!document.getElementById('form-view').classList.contains('active')) return true;
+  const n = naoSalvos().length;
+  return !n || confirm(n + (n === 1 ? ' paciente foi marcado, mas ainda não foi salvo.' : ' pacientes foram marcados, mas ainda não foram salvos.') + ' Sair mesmo assim?');
+}
+function voltarParaTurmas() { if (podeSairDoFormulario()) showView('turma-view'); }
 
+// ── Enviar: salva o que faltar + observação geral e mostra o resumo ──
+function situacaoEnvio(erro, enviando) {
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = !!enviando; btn.textContent = enviando ? 'Enviando...' : 'Enviar Avaliação';
+  document.getElementById('envio-erro').textContent = erro || '';
+}
+async function enviarFormulario() {
+  const obs = document.getElementById('obs-geral').value.trim(), faltam = naoSalvos(), mudouObs = obs !== state.minhaObs;
+  const feitos = Object.keys(state.salvos).length;
+  if (!faltam.length && !feitos && !mudouObs) { situacaoEnvio('Avalie pelo menos um paciente antes de enviar.'); return; }
+  const semAv = state.pacientes.filter(p => !state.respostas[p.nome] && !state.pacientes_bloqueados[p.nome]).length;
+  if (semAv && !confirm(semAv + ' paciente(s) sem avaliação. Enviar assim mesmo?')) return;
+  if (faltam.length || mudouObs) {
+    const lote = loteDe(faltam, mudouObs ? obs : undefined);
+    situacaoEnvio('', true);
+    try {
+      const r = await gravar(lote);
+      if (!mesmaTurma(lote)) return;
+      state.minhaObs = obs;
+      aposGravar(lote, r);
+      situacaoEnvio('');
+      if (r.recusados.length) alert('Já avaliado(s) por outro professor (a avaliação do colega foi mantida): ' + r.recusados.join(', '));
+    } catch (e) {
+      guardarPendencia(lote);
+      if (mesmaTurma(lote)) situacaoEnvio(e.sessao ? MSG_SESSAO : MSG_FALHA);
+      return;
+    }
+  }
+  if (!document.getElementById('form-view').classList.contains('active')) return;
+
+  const vals = [...Object.values(state.salvos).map(s => s.resp), ...Object.values(state.pacientes_bloqueados)];
+  const n = v => vals.filter(x => x === v).length, tot = vals.length, sim = n('sim');
+  const pct = tot > 0 ? Math.round((sim / tot) * 100) : 0;
+  const qual = pct >= 90 ? '🏆 Sucesso' : pct >= 70 ? '✅ Satisfatório' : '⚠️ Insatisfatório';
   document.getElementById('success-summary').innerHTML = `
-    <div class="success-summary-row"><span>Total avaliados</span><strong>${tot}</strong></div>
+    <div class="success-summary-row"><span>Total avaliados na turma</span><strong>${tot}</strong></div>
     <div class="success-summary-row"><span>✓ Dentro do perfil</span><strong>${sim} (${pct}%)</strong></div>
-    <div class="success-summary-row"><span>✗ Fora do perfil</span><strong>${nao}</strong></div>
-    <div class="success-summary-row"><span>— Não compareceu</span><strong>${falt}</strong></div>
+    <div class="success-summary-row"><span>✗ Fora do perfil</span><strong>${n('nao')}</strong></div>
+    <div class="success-summary-row"><span>— Não compareceu</span><strong>${n('outros')}</strong></div>
     <div class="success-summary-row"><span>Qualidade da agenda</span><strong>${qual}</strong></div>`;
   showView('success-view');
 }
@@ -1228,12 +1365,13 @@ async function exportarExcel(periodo) {
     for (const data of datas) {
       const r = await fetch(`${CONFIG.worker_url}/github/data/responses/${data}`,
         { headers:comCracha({ Accept:'application/vnd.github.v3+json' }) });
-      if (!r.ok) continue;
+      if (r.status === 404) continue;
+      if (!r.ok) throw new Error('não consegui ler o dia ' + formatarData(data) + '. Tente de novo.');
       const arquivos = await r.json();
       if (!Array.isArray(arquivos)) continue;
 
       for (const arq of arquivos) {
-        const d = await ghGet('data/responses/'+data+'/'+arq.name);
+        const d = await lerArquivo('data/responses/'+data+'/'+arq.name);
         if (!d) continue;
         const resp = d.content;
 
@@ -1254,9 +1392,8 @@ async function exportarExcel(periodo) {
         const obs3 = submissoes[2]?.observacao || '';
 
         // Data/hora do primeiro envio
-        const envio = submissoes[0]?.timestamp
-          ? submissoes[0].timestamp.replace('T',' ').substring(0,16)
-          : (resp.timestamp ? resp.timestamp.replace('T',' ').substring(0,16) : '');
+        const quando = submissoes[0]?.timestamp || resp.timestamp;
+        const envio = quando ? new Date(quando).toLocaleString('sv-SE', { timeZone:'America/Sao_Paulo' }).substring(0,16) : '';
 
         for (const [paciente, avaliacao] of Object.entries(avaliacoes)) {
           const lbl      = avaliacao==='sim'?'Dentro do Perfil':avaliacao==='nao'?'Fora do Perfil':avaliacao==='outros'?'Não compareceu':'—';
